@@ -836,6 +836,18 @@ final class Store: ObservableObject {
         sessions.filter { $0.record.closedAt != nil }.sorted { $0.record.closedAt! > $1.record.closedAt! }
     }
     var selected: Session? { sessions.first { $0.id == selection } ?? openSessions.first }
+
+    /// 사용 중인 세션을 목록 순서대로 옮겨 다닌다. 끝에서는 반대쪽으로 이어진다.
+    func moveSelection(_ step: Int) {
+        let open = openSessions
+        guard !open.isEmpty else { return }
+        guard let index = open.firstIndex(where: { $0.id == selected?.id }) else { selection = open[step > 0 ? 0 : open.count - 1].id; return }
+        selection = open[(index + step + open.count) % open.count].id
+    }
+    func selectSession(at index: Int) {
+        if openSessions.indices.contains(index) { selection = openSessions[index].id }
+    }
+
     var recentFolders: [String] {
         var seen = Set<String>()
         return sessions.map(\.record.folder).filter { seen.insert($0).inserted }

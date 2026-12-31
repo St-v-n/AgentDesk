@@ -149,74 +149,185 @@ struct MarkdownView: View, Equatable {
     let text: String
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 9) {
-            ForEach(Array(MarkdownBlock.parse(text).enumerated()), id: \.offset) { _, block in view(for: block) }
+        let blocks = MarkdownBlock.parse(text)
+        VStack(alignment: .leading, spacing: 0) {
+            ForEach(Array(blocks.enumerated()), id: \.offset) { index, block in
+                view(for: block).padding(.top, index == 0 ? 0 : Self.gap(blocks[index - 1], block))
+            }
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
+        .font(.prose(13.5)).frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    /// 제목 앞은 넓게, 제목 뒤와 목록 안은 좁게 띄워 묶음이 보이게 한다.
+    static func gap(_ previous: MarkdownBlock, _ block: MarkdownBlock) -> CGFloat {
+        if isHeading(block) { return 20 }
+        if isHeading(previous) { return 7 }
+        if case .item = previous, case .item = block { return 6 }
+        return 12
+    }
+    /// 굵은 글씨 한 줄만 있는 문단은 소제목으로 쓴 것이다.
+    static func isHeading(_ block: MarkdownBlock) -> Bool {
+        switch block {
+        case .heading: true
+        case .paragraph(let text): text.wholeMatch(of: /\*\*[^*\n]+\*\*:?/) != nil
+        default: false
+        }
     }
 
     @ViewBuilder private func view(for block: MarkdownBlock) -> some View {
         switch block {
         case .paragraph(let text):
-            inline(text)
+            inline(text).font(.prose(Self.isHeading(block) ? 14 : 13.5))
         case .heading(let level, let text):
-            inline(text).font(.chat(level == 1 ? 16 : level == 2 ? 14.5 : 13, weight: .bold)).padding(.top, 5)
+            inline(text).font(.prose(level == 1 ? 18 : level == 2 ? 16 : 14, weight: .semibold))
         case .item(let indent, let marker, let text):
-            HStack(alignment: .firstTextBaseline, spacing: 7) {
-                Text(marker).foregroundStyle(.secondary).monospacedDigit()
+            HStack(alignment: .firstTextBaseline, spacing: 8) {
+                Text(marker).foregroundStyle(.secondary).monospacedDigit().frame(minWidth: 14, alignment: .trailing)
                 inline(text)
-            }.padding(.leading, CGFloat(indent) * 16 + 4)
+            }.padding(.leading, CGFloat(indent) * 20)
         case .quote(let text):
-            inline(text).foregroundStyle(.secondary).padding(.leading, 12)
+            inline(text).foregroundStyle(.secondary).padding(.leading, 13)
                 .overlay(alignment: .leading) { Capsule().fill(.quaternary).frame(width: 3) }
         case .code(let language, let text):
             CodeBlock(language: language, text: text)
         case .table(let rows):
-            ScrollView(.horizontal, showsIndicators: false) {
-                Grid(alignment: .topLeading, horizontalSpacing: 18, verticalSpacing: 7) {
-                    ForEach(Array(rows.enumerated()), id: \.offset) { index, row in
-                        GridRow {
-                            ForEach(Array(row.enumerated()), id: \.offset) { _, cell in
-                                inline(cell).fontWeight(index == 0 ? .semibold : .regular).frame(maxWidth: 280, alignment: .leading)
-                            }
-                        }
-                        if index == 0 { Divider() }
-                    }
-                }.padding(.vertical, 4)
-            }
+            table(rows)
         case .rule:
             Divider()
         }
     }
 
+    private func table(_ rows: [[String]]) -> some View {
+        TableLayout(columns: rows[0].count) {
+            ForEach(rows.indices, id: \.self) { index in
+                Rectangle().fill(Color.primary.opacity(index == 0 ? 0.06 : 0))
+                    .overlay(alignment: .top) { if index > 0 { Rectangle().fill(Color.primary.opacity(0.09)).frame(height: 1) } }
+            }
+            ForEach(Array(rows.joined().enumerated()), id: \.offset) { index, cell in
+                inline(cell).font(.prose(13, weight: index < rows[0].count ? .semibold : .regular)).padding(.horizontal, 12).padding(.vertical, 8)
+            }
+        }
+        .clipShape(RoundedRectangle(cornerRadius: 8))
+        .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(Color.primary.opacity(0.12)))
+    }
+
     private func inline(_ text: String) -> some View {
-        Text(InlineMarkdown.render(text)).lineSpacing(3.5).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
+        Text(InlineMarkdown.render(text)).lineSpacing(5).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
+    }
+}
+
+/// 열 폭을 먼저 정한 뒤 그 폭으로 줄 높이를 재서, 긴 칸이 줄바꿈돼도 행이 겹치지 않는다.
+/// 하위 뷰는 행 배경(행 수만큼) 다음에 칸이 행 순서대로 온다.
+struct TableLayout: Layout {
+    let columns: Int
+
+    /// 좁은 열은 필요한 만큼 주고, 넓은 열끼리 남은 폭을 나눈다.
+    static func widths(ideal: [CGFloat], available: CGFloat) -> [CGFloat] {
+        guard ideal.reduce(0, +) > available else { return ideal }
+        var result = ideal, left = available, open = ideal.count
+        for index in ideal.indices.sorted(by: { ideal[$0] < ideal[$1] }) {
+            result[index] = min(ideal[index], max(left / CGFloat(open), 0))
+            left -= result[index]; open -= 1
+        }
+        return result
+    }
+
+    private func measure(_ subviews: Subviews, _ available: CGFloat) -> (widths: [CGFloat], heights: [CGFloat]) {
+        let rows = subviews.count / (columns + 1)
+        let ideal = (0..<columns).map { column in
+            (0..<rows).map { subviews[rows + $0 * columns + column].sizeThatFits(.unspecified).width.rounded(.up) }.max() ?? 0
+        }
+        let widths = Self.widths(ideal: ideal, available: available)
+        let heights = (0..<rows).map { row in
+            (0..<columns).map { subviews[rows + row * columns + $0].sizeThatFits(.init(width: widths[$0], height: nil)).height.rounded(.up) }.max() ?? 0
+        }
+        return (widths, heights)
+    }
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let size = measure(subviews, proposal.width ?? .infinity)
+        return CGSize(width: size.widths.reduce(0, +), height: size.heights.reduce(0, +))
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        let (widths, heights) = measure(subviews, bounds.width)
+        var y = bounds.minY
+        for (row, height) in heights.enumerated() {
+            subviews[row].place(at: CGPoint(x: bounds.minX, y: y), proposal: .init(width: bounds.width, height: height))
+            var x = bounds.minX
+            for (column, width) in widths.enumerated() {
+                subviews[heights.count + row * columns + column].place(at: CGPoint(x: x, y: y), proposal: .init(width: width, height: nil))
+                x += width
+            }
+            y += height
+        }
+    }
+}
+
+struct CopyButton: View {
+    let text: String
+    let label: String
+    @State private var copied = false
+    var body: some View {
+        Button {
+            NSPasteboard.general.clearContents()
+            NSPasteboard.general.setString(text, forType: .string)
+            copied = true
+            Task { try? await Task.sleep(for: .seconds(1.5)); copied = false }
+        } label: {
+            Label(copied ? "복사됨" : label, systemImage: copied ? "checkmark" : "square.on.square").contentShape(Rectangle())
+        }.buttonStyle(.plain).font(.system(size: 11)).foregroundStyle(.secondary)
     }
 }
 
 struct CodeBlock: View {
     let language: String
     let text: String
-    @State private var copied = false
+    var title: String?
+    /// 긴 줄을 옆으로 숨기지 않고 줄바꿈한다. 승인할 내용은 모두 보여야 한다.
+    var wraps = false
+    /// 정하면 줄바꿈하고, 넘치는 만큼 안에서 스크롤한다.
+    var maxHeight: CGFloat?
 
-    var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            HStack {
-                Text(language.isEmpty ? "코드" : language).font(.caption).foregroundStyle(.secondary)
-                Spacer()
-                Button(copied ? "복사됨" : "복사") {
-                    NSPasteboard.general.clearContents()
-                    NSPasteboard.general.setString(text, forType: .string)
-                    copied = true
-                    Task { try? await Task.sleep(for: .seconds(1.5)); copied = false }
-                }.buttonStyle(.plain).font(.caption).foregroundStyle(.secondary)
-            }.padding(.horizontal, 12).padding(.vertical, 6)
-            Divider().opacity(0.5)
-            ScrollView(.horizontal, showsIndicators: false) {
-                Text(text).font(.chat(12)).lineSpacing(3).textSelection(.enabled).padding(12)
+    private func wrapped(_ code: some View) -> some View {
+        code.fixedSize(horizontal: false, vertical: true).padding(12).frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    /// 색은 글자에만 입히므로 복사하면 원문 그대로다.
+    static func colored(_ text: String, language: String) -> AttributedString {
+        guard text.utf16.count < 30_000 else { return AttributedString(text) }
+        let result = NSMutableAttributedString(string: text)
+        let name = CodeHTML.language(named: language)
+        if name == "diff" || name == "patch" {
+            (text as NSString).enumerateSubstrings(in: NSRange(location: 0, length: result.length), options: .byLines) { line, range, _, _ in
+                let color: NSColor? = line?.hasPrefix("+") == true ? .systemGreen : line?.hasPrefix("-") == true ? .systemRed : line?.hasPrefix("@@") == true ? .secondaryLabelColor : nil
+                if let color { result.addAttribute(.foregroundColor, value: color, range: range) }
             }
         }
-        .background(Color.primary.opacity(0.045), in: RoundedRectangle(cornerRadius: 8))
-        .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(Color.primary.opacity(0.08)))
+        for token in CodeHTML.tokens(text, language: name) {
+            result.addAttribute(.foregroundColor, value: CodeColors.tokens[token.kind - 1], range: token.range)
+        }
+        return (try? AttributedString(result, including: \.appKit)) ?? AttributedString(text)
+    }
+
+    var body: some View {
+        let code = Text(language.isEmpty ? AttributedString(linking: text) : Self.colored(text, language: language))
+            .font(.chat(12)).lineSpacing(4).textSelection(.enabled)
+        VStack(alignment: .leading, spacing: 0) {
+            HStack {
+                Text(title ?? (language.isEmpty ? "코드" : language)).font(.system(size: 11)).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
+                Spacer()
+                CopyButton(text: text, label: "복사")
+            }.padding(.horizontal, 12).padding(.vertical, 7).background(Color.primary.opacity(0.04))
+            if let maxHeight {
+                ScrollView { wrapped(code) }.frame(maxHeight: maxHeight).fixedSize(horizontal: false, vertical: true)
+            } else if wraps {
+                wrapped(code)
+            } else {
+                ScrollView(.horizontal, showsIndicators: false) { code.padding(12) }
+            }
+        }
+        .background(Color.primary.opacity(0.035)).clipShape(RoundedRectangle(cornerRadius: 8))
+        .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(Color.primary.opacity(0.1)))
     }
 }

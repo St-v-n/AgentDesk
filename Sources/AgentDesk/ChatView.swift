@@ -67,18 +67,25 @@ struct ChatView: View {
     private var transcript: some View {
         ScrollViewReader { proxy in
             ScrollView {
-                LazyVStack(alignment: .leading, spacing: 11) {
+                LazyVStack(alignment: .leading, spacing: 14) {
                     let items = session.record.items
-                    ForEach(Array(items.enumerated()), id: \.element.id) { index, item in
+                    ForEach(TranscriptRow.rows(items)) { row in
+                        let index = row.range.lowerBound, item = items[index]
                         // 답변이 시작되거나 에이전트가 바뀌는 곳에만 이름을 붙인다.
                         if let agent = item.agent, index == 0 || items[index - 1].agent != agent {
                             HStack(spacing: 6) {
                                 Image(systemName: agent.icon).foregroundStyle(agent.tint)
                                 Text(agent.name).fontWeight(.semibold).foregroundStyle(.secondary)
-                            }.font(.chat(11.5)).padding(.top, 4)
+                            }.font(.prose(12)).padding(.top, 6)
                         }
-                        ItemView(item: item, session: session, canRevert: session.canRevert) { tree in
-                            reverting = RevertRequest(title: "이 요청을 보내기 전 상태로 파일을 되돌릴까요?", paths: nil, tree: tree)
+                        if row.range.count > 1 {
+                            ToolGroup(tools: items[row.range].compactMap(\.tool), live: session.isRunning && row.range.upperBound == items.count, session: session)
+                                .frame(maxWidth: 780, alignment: .leading)
+                        } else {
+                            ItemView(item: item, session: session, canRevert: session.canRevert) { tree in
+                                reverting = RevertRequest(title: "이 요청을 보내기 전 상태로 파일을 되돌릴까요?", paths: nil, tree: tree)
+                            }
+                            if TranscriptRow.endsAnswer(items, index, running: session.isRunning) { CopyButton(text: item.text, label: "답변 복사").padding(.top, -4) }
                         }
                     }
                     if session.isRunning || session.isReverting, session.approvals.isEmpty {
@@ -89,7 +96,15 @@ struct ChatView: View {
                 .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 16).padding(.vertical, 16)
             }
             // defaultScrollAnchor(.bottom)는 LazyVStack·scrollTo와 함께 쓰면 레이아웃이 무한 반복해 앱이 죽는다.
-            .onAppear { proxy.scrollTo("bottom", anchor: .bottom) }
+            // 세션을 열면 마지막 대화를 보여 준다. 처음에는 줄 높이가 어림값이라 한 번으로는 끝에 닿지 않으므로
+            // 자리 잡을 때까지 되풀이하고, 그 사이 사용자가 위로 올리면 멈춘다.
+            .task {
+                for delay in [0, 30, 50, 80, 120, 200, 300] {
+                    try? await Task.sleep(for: .milliseconds(delay))
+                    guard !Task.isCancelled, atBottom else { return }
+                    proxy.scrollTo("bottom", anchor: .bottom)
+                }
+            }
             .onScrollGeometryChange(for: Bool.self) { g in
                 g.contentOffset.y + g.containerSize.height >= g.contentSize.height - 60
             } action: { old, new in
@@ -101,6 +116,78 @@ struct ChatView: View {
                 if atBottom { proxy.scrollTo("bottom", anchor: .bottom) }
             }
         }
+    }
+}
+
+/// 대화에 그릴 한 줄. 이어진 도구 실행은 하나로 묶는다.
+struct TranscriptRow: Identifiable, Equatable {
+    let id: UUID
+    var range: Range<Int>
+
+    static func rows(_ items: [ChatItem]) -> [TranscriptRow] {
+        var rows: [TranscriptRow] = []
+        var previousIsTool = false
+        for (index, item) in items.enumerated() {
+            // 사용자가 직접 실행한 명령은 묶지 않는다.
+            let isTool = item.kind == .tool && item.tool != nil && item.tool?.name != ToolCall.shellName
+            if isTool, previousIsTool, items[index - 1].agent == item.agent {
+                rows[rows.count - 1].range = rows[rows.count - 1].range.lowerBound..<index + 1
+            } else {
+                rows.append(TranscriptRow(id: item.id, range: index..<index + 1))
+            }
+            previousIsTool = isTool
+        }
+        return rows
+    }
+
+    /// 한 요청의 마지막 답변인지. 작업 중인 답변은 아직 끝나지 않았다.
+    static func endsAnswer(_ items: [ChatItem], _ index: Int, running: Bool) -> Bool {
+        guard items[index].kind == .assistant else { return false }
+        for item in items[(index + 1)...] {
+            if item.kind == .user || item.tool?.name == ToolCall.shellName { return true }
+            if item.kind == .assistant || item.kind == .tool { return false }
+        }
+        return !running
+    }
+}
+
+/// 이어진 도구 실행 묶음. 접어 두고, 작업 중에는 지금 실행하는 것만 함께 보여 준다.
+struct ToolGroup: View {
+    let tools: [ToolCall]
+    let live: Bool
+    let session: Session
+    @State private var expanded = false
+
+    static func summary(_ tools: [ToolCall]) -> String {
+        var names: [String] = [], counts: [String: Int] = [:]
+        for tool in tools {
+            let name = ToolRow.label(tool.name)
+            if counts[name] == nil { names.append(name) }
+            counts[name, default: 0] += 1
+        }
+        return names.map { "\($0) \(counts[$0]!)" }.joined(separator: " · ")
+    }
+
+    var body: some View {
+        let failed = tools.count { $0.status == .failed }
+        VStack(alignment: .leading, spacing: 8) {
+            Button { expanded.toggle() } label: {
+                HStack(spacing: 8) {
+                    Image(systemName: "chevron.right").font(.caption2).foregroundStyle(.tertiary).rotationEffect(.degrees(expanded ? 90 : 0)).frame(width: 16)
+                    Text("도구 \(tools.count)개").fontWeight(.medium)
+                    Text(Self.summary(tools)).foregroundStyle(.secondary).lineLimit(1)
+                    if failed > 0 { Text("실패 \(failed)").foregroundStyle(.red) }
+                    Spacer(minLength: 0)
+                }.contentShape(Rectangle())
+            }.buttonStyle(.plain).font(.prose(12.5))
+            if expanded {
+                VStack(alignment: .leading, spacing: 8) { ForEach(tools, id: \.id) { ToolRow(tool: $0, session: session) } }.padding(.leading, 24)
+            } else if live, let last = tools.last {
+                ToolRow(tool: last, session: session).padding(.leading, 24)
+            }
+        }
+        .padding(.horizontal, 8).padding(.vertical, 7)
+        .background(Color.primary.opacity(0.035), in: RoundedRectangle(cornerRadius: 8))
     }
 }
 
@@ -128,7 +215,7 @@ struct ItemView: View {
             if let prefix { Text(prefix).fontWeight(.bold).foregroundStyle(.secondary) }
             VStack(alignment: .trailing, spacing: 7) {
                 if let files = item.attachments { AttachmentList(paths: files, session: session) }
-                if !text.isEmpty { Text(text).textSelection(.enabled).lineSpacing(3) }
+                if !text.isEmpty { Text(text).font(prefix == nil ? .prose(13.5) : .chat(12.5)).textSelection(.enabled).lineSpacing(4) }
             }
         }
         .padding(.horizontal, 13).padding(.vertical, 8)
@@ -162,16 +249,16 @@ struct ItemView: View {
                 Text("대기 중 · 다음 단계에서 전달됩니다").font(.system(size: 11)).foregroundStyle(.secondary).frame(maxWidth: .infinity, alignment: .trailing)
             }
         case .assistant:
-            MarkdownView(text: item.text).equatable().frame(maxWidth: 900, alignment: .leading)
+            MarkdownView(text: item.text).equatable().frame(maxWidth: 780, alignment: .leading)
         case .tool:
             if let tool = item.tool {
                 if tool.name == ToolCall.shellName { bubble("$", tool.title) }
                 if tool.name != ToolCall.shellName || tool.status != .done || !tool.output.isEmpty {
-                    ToolRow(tool: tool, session: session).frame(maxWidth: 900, alignment: .leading)
+                    ToolRow(tool: tool, session: session).padding(.horizontal, 8).frame(maxWidth: 780, alignment: .leading)
                 }
             }
         case .notice:
-            Text(item.text).foregroundStyle(.secondary).lineSpacing(3).textSelection(.enabled)
+            Text(item.text).font(.prose(12.5)).foregroundStyle(.secondary).lineSpacing(3).textSelection(.enabled)
         case .error:
             Label { Text(item.text).textSelection(.enabled) } icon: { Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.red) }
                 .padding(10).frame(maxWidth: .infinity, alignment: .leading)
@@ -218,23 +305,35 @@ struct ToolRow: View {
         default: "wrench.and.screwdriver"
         }
     }
-    private var label: String {
+    static func label(_ name: String) -> String {
         ["Bash": "실행", ToolCall.shellName: "$", "Edit": "수정", "Write": "작성", "Read": "읽기", "Grep": "검색", "Glob": "파일 찾기",
-         "WebSearch": "웹 검색", "WebFetch": "웹 읽기", "AskUserQuestion": "질문", "ExitPlanMode": "계획"][tool.name] ?? tool.name
+         "WebSearch": "웹 검색", "WebFetch": "웹 읽기", "AskUserQuestion": "질문", "ExitPlanMode": "계획"][name] ?? name
     }
     private static let maxLines = 60
-    private var output: some View {
-        let lines = [tool.detail, tool.output].filter { !$0.isEmpty }.joined(separator: "\n\n").components(separatedBy: "\n")
-        let cut = !showAll && lines.count > Self.maxLines
-        let visible = !cut ? lines : isShell ? Array(lines.suffix(Self.maxLines)) : Array(lines.prefix(Self.maxLines))
-        return VStack(alignment: .leading, spacing: 6) {
-            if cut { Button("전체 \(lines.count)줄 보기") { showAll = true }.buttonStyle(.link) }
-            Text(AttributedString(linking: visible.joined(separator: "\n")))
-                .font(.chat(11.5)).lineSpacing(2).textSelection(.enabled)
+    /// 도구에 넘긴 내용을 어떤 코드로 보여 줄지. 이름은 블록 머리에 적는다.
+    static func code(_ name: String, path: String?, detail: String) -> (title: String, language: String) {
+        switch name {
+        case "Bash", ToolCall.shellName: return ("명령", "sh")
+        case "Edit", "NotebookEdit": return ("변경", "diff")
+        case "Write": return (path.map { ($0 as NSString).lastPathComponent } ?? "내용", path.map(CodeHTML.language(of:)) ?? "")
+        default: return ("입력", detail.hasPrefix("{") ? "json" : "")
         }
-        .padding(.leading, 12).padding(.vertical, 2).frame(maxWidth: .infinity, alignment: .leading)
-        .overlay(alignment: .leading) { Rectangle().fill(.quaternary).frame(width: 2) }
-        .padding(.leading, 7).padding(.top, 4)
+    }
+    private func cut(_ text: String) -> String {
+        let lines = text.components(separatedBy: "\n")
+        guard !showAll, lines.count > Self.maxLines else { return text }
+        return (isShell ? lines.suffix(Self.maxLines) : lines.prefix(Self.maxLines)).joined(separator: "\n")
+    }
+    private var output: some View {
+        let count = [tool.detail, tool.output].map { $0.components(separatedBy: "\n").count }.max() ?? 0
+        let code = Self.code(tool.name, path: tool.filePath, detail: tool.detail)
+        return VStack(alignment: .leading, spacing: 8) {
+            if !showAll, count > Self.maxLines { Button("전체 \(count)줄 보기") { showAll = true }.buttonStyle(.link) }
+            if !tool.detail.isEmpty { CodeBlock(language: code.language, text: cut(tool.detail), title: code.title, wraps: true) }
+            if !tool.output.isEmpty {
+                CodeBlock(language: tool.name == "Read" ? tool.filePath.map(CodeHTML.language(of:)) ?? "" : "", text: cut(tool.output), title: "결과", wraps: true)
+            }
+        }.padding(.leading, 24).padding(.top, 6)
     }
     private var title: String {
         tool.title.replacingOccurrences(of: session.folder.path + "/", with: "").replacingOccurrences(of: "\n", with: " ")
@@ -252,7 +351,7 @@ struct ToolRow: View {
                             case .done: Image(systemName: icon).foregroundStyle(.secondary)
                             }
                         }.frame(width: 16)
-                        Text(isShell ? "실행 결과" : label).fontWeight(.medium)
+                        Text(isShell ? "실행 결과" : Self.label(tool.name)).font(.prose(12.5, weight: .medium))
                         Text(isShell ? "" : title).font(.chat(12)).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
                         Spacer(minLength: 0)
                         Image(systemName: "chevron.right").font(.caption2).foregroundStyle(.tertiary).rotationEffect(.degrees(expanded ? 90 : 0))
@@ -290,20 +389,19 @@ struct ApprovalCard: View {
 
     @ViewBuilder private var permission: some View {
         Label(request.plan != nil ? "이 계획대로 진행할까요?" : "\(request.toolName) 실행을 허용할까요?", systemImage: "hand.raised.fill")
-            .fontWeight(.semibold)
+            .font(.prose(13.5, weight: .semibold))
         if request.toolName != "Bash", request.plan == nil, !request.title.isEmpty {
             Text(request.title.replacingOccurrences(of: folder + "/", with: "")).font(.chat(12)).foregroundStyle(.secondary).textSelection(.enabled)
         }
-        ScrollView {
-            Group {
-                if let plan = request.plan { MarkdownView(text: plan) } else {
-                    Text(request.detail).font(.chat(12)).textSelection(.enabled)
-                }
-            }.frame(maxWidth: .infinity, alignment: .leading)
-        }.frame(maxHeight: request.plan != nil ? 340 : 180).fixedSize(horizontal: false, vertical: true)
-        HStack {
-            Button("거부") { respond(.deny) }
+        if let plan = request.plan {
+            ScrollView { MarkdownView(text: plan).padding(.trailing, 12) }.frame(maxHeight: 340).fixedSize(horizontal: false, vertical: true)
+        } else if !request.detail.isEmpty {
+            let code = ToolRow.code(request.toolName, path: request.input["file_path"] as? String, detail: request.detail)
+            CodeBlock(language: code.language, text: request.detail, title: code.title, maxHeight: 220)
+        }
+        HStack(spacing: 8) {
             Spacer()
+            Button("거부") { respond(.deny) }
             if !request.suggestions.isEmpty {
                 Button("이 세션에서 계속 허용") { respond(.allowForSession) }
             }
@@ -338,8 +436,8 @@ struct ApprovalCard: View {
             }
         }
         HStack {
-            Button("건너뛰기") { respond(.deny) }
             Spacer()
+            Button("건너뛰기") { respond(.deny) }
             Button("답변 보내기") {
                 respond(.answers(Dictionary(request.questions.map { ($0.text, answer($0)) }, uniquingKeysWith: { $1 })))
             }.buttonStyle(.borderedProminent).disabled(request.questions.contains { answer($0).isEmpty })
@@ -374,6 +472,48 @@ struct UsageMenu: View {
             }
         } label: { Text(percent.map { "컨텍스트 \($0)%" } ?? "\(usage.context / 1000)k 토큰") }
             .menuStyle(.borderlessButton).fixedSize().foregroundStyle((percent ?? 0) >= 80 ? .orange : .secondary).help("컨텍스트와 사용량")
+    }
+}
+
+/// 폭이 모자라면 다음 줄로 넘기고, 마지막 뷰(사용량·중단·보내기)는 오른쪽 끝에 둔다.
+struct ComposerBar: Layout {
+    var spacing: CGFloat = 8
+
+    static func rows(_ widths: [CGFloat], spacing: CGFloat, available: CGFloat) -> [[Int]] {
+        var rows: [[Int]] = [[]], used: CGFloat = 0
+        for (index, width) in widths.enumerated() {
+            if !rows[rows.count - 1].isEmpty, used + spacing + width > available { rows.append([]); used = 0 }
+            used += (rows[rows.count - 1].isEmpty ? 0 : spacing) + width
+            rows[rows.count - 1].append(index)
+        }
+        return rows
+    }
+
+    private func measure(_ subviews: Subviews, _ width: CGFloat) -> (sizes: [CGSize], rows: [[Int]], heights: [CGFloat]) {
+        let sizes = subviews.map { $0.sizeThatFits(.unspecified) }
+        let rows = Self.rows(sizes.map(\.width), spacing: spacing, available: width)
+        return (sizes, rows, rows.map { $0.map { sizes[$0].height }.max() ?? 0 })
+    }
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let (sizes, rows, heights) = measure(subviews, proposal.width ?? .infinity)
+        let ideal = rows.map { $0.reduce(0) { $0 + sizes[$1].width } + CGFloat($0.count - 1) * spacing }.max() ?? 0
+        let width = proposal.width.flatMap { $0.isFinite ? $0 : nil } ?? ideal
+        return CGSize(width: width, height: heights.reduce(0, +) + CGFloat(rows.count - 1) * 5)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        let (sizes, rows, heights) = measure(subviews, bounds.width)
+        var y = bounds.minY
+        for (row, height) in zip(rows, heights) {
+            var x = bounds.minX
+            for index in row {
+                if index == subviews.count - 1 { x = max(x, bounds.maxX - sizes[index].width) }
+                subviews[index].place(at: CGPoint(x: x, y: y + height / 2), anchor: .leading, proposal: .init(sizes[index]))
+                x += sizes[index].width + spacing
+            }
+            y += height + 5
+        }
     }
 }
 
@@ -440,19 +580,20 @@ struct Composer: View {
                     }
                 }
             }
-            HStack(spacing: 12) {
+            ComposerBar {
                 IconButton("plus", "이미지·파일 첨부", action: chooseFiles)
                 folderMenu
                 agentMenu
                 modeMenu
-                Spacer(minLength: 0)
-                if let usage = session.usage, usage.context > 0 { UsageMenu(session: session, usage: usage) }
-                if session.isRunning {
-                    Button(action: interrupt) { Label("중단", systemImage: "stop.fill") }
-                        .buttonStyle(.borderless).keyboardShortcut(.escape, modifiers: []).help("중단 (Esc)")
+                HStack(spacing: 10) {
+                    if let usage = session.usage, usage.context > 0 { UsageMenu(session: session, usage: usage) }
+                    if session.isRunning {
+                        Button(action: interrupt) { Label("중단", systemImage: "stop.fill") }
+                            .buttonStyle(.borderless).keyboardShortcut(.escape, modifiers: []).help("중단 (Esc)")
+                    }
+                    IconButton("return", (session.isRunning ? "추가 지시 보내기" : "보내기") + (Preferences.sendsWithCommand ? " (⌘Return)" : " (Return)"), action: session.submit)
+                        .disabled(session.isReverting || session.attachments.isEmpty && session.comments.isEmpty && session.draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                 }
-                IconButton("return", (session.isRunning ? "추가 지시 보내기" : "보내기") + (Preferences.sendsWithCommand ? " (⌘Return)" : " (Return)"), action: session.submit)
-                    .disabled(session.isReverting || session.attachments.isEmpty && session.comments.isEmpty && session.draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
             }.font(.chat(11.5))
         }
         .padding(11)

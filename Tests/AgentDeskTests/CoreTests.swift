@@ -158,6 +158,15 @@ final class CoreTests: XCTestCase {
         store.save(oldest.id)
         XCTAssertEqual(store.sessions.map(\.record.title), ["오래됨", "최근", "중간"])
         XCTAssertEqual(store.selected?.id, oldest.id)
+
+        // 단축키: 목록 순서대로 옮기고 끝에서 이어진다. 없는 번호는 무시한다.
+        store.moveSelection(-1)
+        XCTAssertEqual(store.selected?.record.title, "중간")
+        store.moveSelection(1)
+        XCTAssertEqual(store.selected?.record.title, "오래됨")
+        store.selectSession(at: 1)
+        store.selectSession(at: 8)
+        XCTAssertEqual(store.selected?.record.title, "최근")
     }
 
     @MainActor func testCloseKeepsRecordsAndPurgeRemovesOnlyThatSession() async throws {
@@ -419,6 +428,29 @@ final class CoreTests: XCTestCase {
         Preferences.defaults = UserDefaults(suiteName: name)!
         values.forEach { Preferences.defaults.set($1, forKey: $0) }
         return { Preferences.defaults.removePersistentDomain(forName: name); Preferences.defaults = old }
+    }
+
+    func testTranscriptGroupsToolsAndFindsFinalAnswer() {
+        func tool(_ name: String) -> ChatItem { ChatItem(kind: .tool, tool: ToolCall(id: UUID().uuidString, name: name, title: "", detail: "", output: "", status: .done), agent: .claude) }
+        let items = [ChatItem(kind: .user, text: "a"), ChatItem(kind: .assistant, text: "먼저", agent: .claude), tool("Read"), tool("Bash"), tool("Bash"),
+                     ChatItem(kind: .assistant, text: "끝", agent: .claude), tool(ToolCall.shellName), tool(ToolCall.shellName)]
+        XCTAssertEqual(TranscriptRow.rows(items).map(\.range), [0..<1, 1..<2, 2..<5, 5..<6, 6..<7, 7..<8])
+        XCTAssertEqual(ToolGroup.summary(items[2..<5].compactMap(\.tool)), "읽기 1 · 실행 2")
+        XCTAssertFalse(TranscriptRow.endsAnswer(items, 1, running: false))
+        XCTAssertTrue(TranscriptRow.endsAnswer(items, 5, running: true))
+        XCTAssertFalse(TranscriptRow.endsAnswer(Array(items.prefix(6)), 5, running: true))
+    }
+
+    func testAnswerTableWidthsAndCodeColors() {
+        XCTAssertEqual(TableLayout.widths(ideal: [50, 100], available: 400), [50, 100])
+        XCTAssertEqual(TableLayout.widths(ideal: [900, 50, 700], available: 450), [200, 50, 200])
+        XCTAssertEqual(ComposerBar.rows([20, 40, 100, 80, 90], spacing: 10, available: 400), [[0, 1, 2, 3, 4]])
+        XCTAssertEqual(ComposerBar.rows([20, 40, 100, 80, 90], spacing: 10, available: 200), [[0, 1, 2], [3, 4]])
+        XCTAssertTrue(MarkdownView.isHeading(.paragraph("**설정**")))
+        XCTAssertFalse(MarkdownView.isHeading(.paragraph("**가** 그리고 **나**")))
+        let code = "const a = 1 // 설명"
+        XCTAssertEqual(String(CodeBlock.colored(code, language: "javascript").characters), code)
+        XCTAssertGreaterThan(CodeBlock.colored(code, language: "javascript").runs.count, 3)
     }
 
     func testPreferencesDefaultsAndOptions() {

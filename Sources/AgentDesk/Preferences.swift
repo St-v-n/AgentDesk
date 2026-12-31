@@ -8,7 +8,7 @@ enum Preferences {
         static let instructions = "instructions", usesInstructions = "usesInstructions"
         static let agent = "defaultAgent", folder = "startFolder", scope = "defaultScope", sendKey = "sendKey"
         static let notifies = "notifies", notifiesApproval = "notifiesApproval", sound = "notificationSound"
-        static let theme = "theme", chatFont = "chatFontSize", codeFont = "codeFontSize", wraps = "wrapsLines"
+        static let theme = "theme", chatFont = "chatFontSize", codeFont = "codeFontSize", monospaced = "monospacedAnswers", wraps = "wrapsLines"
         static let homepage = "homepage", search = "searchEngine", worktrees = "worktreeFolder"
         static let allowed = "claudeAllowedTools", denied = "claudeDeniedTools"
         static func model(_ agent: AgentKind) -> String { "defaultModel.\(agent.rawValue)" }
@@ -18,7 +18,7 @@ enum Preferences {
 
         /// 공통 프롬프트는 직접 쓴 글이라 초기화 대상에서 뺀다.
         static var resettable: [String] {
-            [agent, folder, scope, sendKey, notifies, notifiesApproval, sound, theme, chatFont, codeFont, wraps, homepage, search, worktrees, allowed, denied]
+            [agent, folder, scope, sendKey, notifies, notifiesApproval, sound, theme, chatFont, codeFont, monospaced, wraps, homepage, search, worktrees, allowed, denied]
                 + AgentKind.allCases.flatMap { [model($0), mode($0), models($0), effort($0)] }
         }
     }
@@ -59,6 +59,7 @@ enum Preferences {
 
     static let defaultChatFont = 12.5, defaultCodeFont = 12.0
     static var chatFont: Double { size(Key.chatFont, defaultChatFont) }
+    static var monospacedAnswers: Bool { bool(Key.monospaced, false) }
     static var codeFont: Double { size(Key.codeFont, defaultCodeFont) }
     private static func size(_ key: String, _ fallback: Double) -> Double {
         let value = defaults.double(forKey: key)
@@ -107,5 +108,10 @@ extension Font {
     /// 설정한 대화 글자 크기에 맞춰 함께 커지고 작아진다.
     static func chat(_ size: Double, weight: Font.Weight = .regular) -> Font {
         .system(size: size * Preferences.chatFont / Preferences.defaultChatFont, weight: weight, design: .monospaced)
+    }
+    /// 대화 본문. 한글은 고정폭 글꼴에서 간격이 벌어져 기본은 시스템 글꼴을 쓴다.
+    static func prose(_ size: Double, weight: Font.Weight = .regular) -> Font {
+        Preferences.monospacedAnswers ? chat(size - 0.5, weight: weight)
+            : .system(size: size * Preferences.chatFont / Preferences.defaultChatFont, weight: weight)
     }
 }

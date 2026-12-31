@@ -27,6 +27,15 @@ struct AgentDeskApp: App {
                 }.keyboardShortcut("s")
             }
             TextEditingCommands()
+            CommandMenu("세션") {
+                Button("다음 세션") { store.moveSelection(1) }.keyboardShortcut(.tab, modifiers: .control)
+                Button("이전 세션") { store.moveSelection(-1) }.keyboardShortcut(.tab, modifiers: [.control, .shift])
+                Divider()
+                ForEach(1..<10, id: \.self) { number in
+                    Button("\(number)번째 세션") { store.selectSession(at: number - 1) }
+                        .keyboardShortcut(KeyEquivalent(Character("\(number)")), modifiers: .control)
+                }
+            }
             CommandMenu("에이전트") {
                 ForEach(Array(AgentKind.allCases.enumerated()), id: \.offset) { index, kind in
                     Button(kind.name) { store.selected?.switchAgent(kind) }
@@ -61,9 +70,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // 웹 탭을 보는 중의 ⌘W는 창(앱)이 아니라 웹 탭을 닫는다.
         NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
             let handled = MainActor.assumeIsolated { () -> Bool in
-                guard event.modifierFlags.intersection(.deviceIndependentFlagsMask).subtracting(.capsLock) == .command, event.keyCode == 13,
-                      event.window?.identifier?.rawValue.hasPrefix("main") == true, event.window?.attachedSheet == nil,
-                      let session = self?.store?.selected, session.tab == .browser, session.browser.hasPage || session.pages.count > 1 else { return false }
+                let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask).subtracting(.capsLock)
+                guard let store = self?.store, event.window?.identifier?.rawValue.hasPrefix("main") == true, event.window?.attachedSheet == nil else { return false }
+                // ⇧Tab은 다른 문자로 들어와 메뉴 단축키(⌃⇧Tab)와 맞지 않으므로 여기서 처리한다.
+                if flags == [.control, .shift], event.keyCode == 48 { store.moveSelection(-1); return true }
+                guard flags == .command, event.keyCode == 13,
+                      let session = store.selected, session.tab == .browser, session.browser.hasPage || session.pages.count > 1 else { return false }
                 session.closePage(session.browser)
                 return true
             }
@@ -270,11 +282,12 @@ struct SessionView: View {
     @ObservedObject var session: Session
     let store: Store
     @AppStorage(Preferences.Key.chatFont) private var chatFont = Preferences.defaultChatFont
+    @AppStorage(Preferences.Key.monospaced) private var monospaced = false
     @AppStorage(Preferences.Key.sendKey) private var sendKey = ""
     var body: some View {
         HSplitView {
             // 글자 크기나 보내기 키를 바꾸면 이미 그린 대화도 다시 그린다.
-            ChatView(session: session, store: store).id("\(chatFont) \(sendKey)").frame(minWidth: 360, idealWidth: 520, maxWidth: .infinity, maxHeight: .infinity)
+            ChatView(session: session, store: store).id("\(chatFont) \(sendKey) \(monospaced)").frame(minWidth: 360, idealWidth: 520, maxWidth: .infinity, maxHeight: .infinity)
             Inspector(session: session).frame(minWidth: 420, idealWidth: 700, maxWidth: .infinity, maxHeight: .infinity)
         }
         .navigationTitle(session.record.title)

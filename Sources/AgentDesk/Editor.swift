@@ -137,20 +137,12 @@ struct CodeEditor: NSViewRepresentable {
         private var pending: DispatchWorkItem?
         init(_ parent: CodeEditor) { self.parent = parent }
 
-        private static func color(_ light: UInt32, _ dark: UInt32) -> NSColor {
-            NSColor(name: nil) { appearance in
-                let value = appearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua ? dark : light
-                return NSColor(srgbRed: CGFloat(value >> 16 & 255) / 255, green: CGFloat(value >> 8 & 255) / 255, blue: CGFloat(value & 255) / 255, alpha: 1)
-            }
-        }
-        private static let colors = [color(0x77808A, 0x838B95), color(0x0B6E4F, 0x8FD3A5), color(0xA8480B, 0xEEB07A), color(0x8A35B5, 0xCF9CF0)]
-
         /// 임시 속성으로 칠해서 되돌리기 기록과 원문에 영향을 주지 않는다.
         func highlight(_ view: NSTextView) {
             guard let layout = view.layoutManager else { return }
             layout.removeTemporaryAttribute(.foregroundColor, forCharacterRange: NSRange(location: 0, length: (view.string as NSString).length))
             for token in CodeHTML.tokens(view.string, language: CodeHTML.language(of: parent.path)) {
-                layout.addTemporaryAttribute(.foregroundColor, value: Self.colors[token.kind - 1], forCharacterRange: token.range)
+                layout.addTemporaryAttribute(.foregroundColor, value: CodeColors.tokens[token.kind - 1], forCharacterRange: token.range)
             }
         }
 
@@ -277,4 +269,15 @@ final class LineNumberRuler: NSRulerView {
             draw(number, layout.extraLineFragmentRect.minY, layout.extraLineFragmentRect.height)
         } else if string.length == 0 { draw(1, 0, 15) }
     }
+}
+
+/// 편집기와 대화의 코드에 함께 쓰는 구문 색상(CodeHTML.tokens의 종류 순서)
+enum CodeColors {
+    static func color(_ light: UInt32, _ dark: UInt32) -> NSColor {
+        NSColor(name: nil) { appearance in
+            let value = appearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua ? dark : light
+            return NSColor(srgbRed: CGFloat(value >> 16 & 255) / 255, green: CGFloat(value >> 8 & 255) / 255, blue: CGFloat(value & 255) / 255, alpha: 1)
+        }
+    }
+    static let tokens = [color(0x77808A, 0x838B95), color(0x0B6E4F, 0x8FD3A5), color(0xA8480B, 0xEEB07A), color(0x8A35B5, 0xCF9CF0)]
 }

@@ -48,6 +48,13 @@ enum CodeHTML {
         return ext.isEmpty ? name.trimmingCharacters(in: ["."]) : ext
     }
 
+    /// 답변의 코드 블록에 적힌 언어 이름을 확장자로 바꾼다.
+    static func language(named name: String) -> String {
+        let name = name.lowercased().prefix { !$0.isWhitespace && $0 != "{" && $0 != ":" }
+        return ["javascript": "js", "typescript": "ts", "python": "py", "python3": "py", "shell": "sh", "console": "sh", "ruby": "rb", "rust": "rs",
+                "golang": "go", "kotlin": "kt", "c++": "cpp", "csharp": "cs", "c#": "cs", "objc": "m", "objective-c": "m", "docker": "dockerfile"][name] ?? String(name)
+    }
+
     /// 구문 강조할 범위와 종류(1 주석, 2 문자열, 3 숫자, 4 키워드)
     static func tokens(_ text: String, language: String) -> [(range: NSRange, kind: Int)] {
         guard text.utf16.count < 400_000, let regex = regex(for: language) else { return [] }

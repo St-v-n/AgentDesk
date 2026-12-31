@@ -286,6 +286,7 @@ private struct AppearanceSettings: View {
     @AppStorage(Preferences.Key.chatFont) private var chatFont = Preferences.defaultChatFont
     @AppStorage(Preferences.Key.codeFont) private var codeFont = Preferences.defaultCodeFont
     @AppStorage(Preferences.Key.wraps) private var wraps = false
+    @AppStorage(Preferences.Key.monospaced) private var monospaced = false
     var body: some View {
         Form {
             Picker("테마", selection: $theme) {
@@ -293,6 +294,10 @@ private struct AppearanceSettings: View {
                 Text("밝게").tag("light")
                 Text("어둡게").tag("dark")
             }.onChange(of: theme) { Preferences.applyTheme() }
+            Picker("대화 글꼴", selection: $monospaced) {
+                Text("시스템 글꼴").tag(false)
+                Text("고정폭 (터미널처럼)").tag(true)
+            }
             Stepper("대화 글자 크기  \(chatFont.formatted())", value: $chatFont, in: 9...24, step: 0.5)
             Stepper("코드·터미널 글자 크기  \(codeFont.formatted())", value: $codeFont, in: 9...24, step: 0.5)
             Toggle("코드 편집기에서 긴 줄 줄바꿈", isOn: $wraps)
