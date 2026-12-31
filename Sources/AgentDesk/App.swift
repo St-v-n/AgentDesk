@@ -20,7 +20,7 @@ struct AgentDeskApp: App {
                 Button("폴더 열기…") { if let url = store.chooseFolder() { store.open(folder: url) } }.keyboardShortcut("o")
                 Button("GitHub에서 가져오기…") { store.showsClone = true }
                 Divider()
-                Button("새 웹 탭") { store.selected?.newPage() }.keyboardShortcut("t")
+                Button("새 웹 탭") { store.selected?.newUserPage() }.keyboardShortcut("t")
                 Divider()
                 Button("저장") {
                     if let session = store.selected, let path = session.openFile?.path { session.saveFile(path) }
@@ -53,6 +53,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         DispatchQueue.global().async { _ = ShellEnvironment.environment }
         NSApp.setActivationPolicy(.regular)
         NSApp.activate()
+        Preferences.applyTheme()
         Notifier.shared.onOpen = { [weak self] id in
             if self?.store?.sessions.contains(where: { $0.id == id }) == true { self?.store?.selection = id }
         }
@@ -268,9 +269,12 @@ struct SidebarRow: View {
 struct SessionView: View {
     @ObservedObject var session: Session
     let store: Store
+    @AppStorage(Preferences.Key.chatFont) private var chatFont = Preferences.defaultChatFont
+    @AppStorage(Preferences.Key.sendKey) private var sendKey = ""
     var body: some View {
         HSplitView {
-            ChatView(session: session, store: store).frame(minWidth: 360, idealWidth: 520, maxWidth: .infinity, maxHeight: .infinity)
+            // 글자 크기나 보내기 키를 바꾸면 이미 그린 대화도 다시 그린다.
+            ChatView(session: session, store: store).id("\(chatFont) \(sendKey)").frame(minWidth: 360, idealWidth: 520, maxWidth: .infinity, maxHeight: .infinity)
             Inspector(session: session).frame(minWidth: 420, idealWidth: 700, maxWidth: .infinity, maxHeight: .infinity)
         }
         .navigationTitle(session.record.title)

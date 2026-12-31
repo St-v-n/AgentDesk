@@ -104,17 +104,3 @@ final class Accounts: ObservableObject {
         onChange?(account)
     }
 }
-
-/// 새 세션에 쓰는 기본값
-enum Preferences {
-    static var defaults: UserDefaults { .standard }
-    static var agent: AgentKind { defaults.string(forKey: "defaultAgent").flatMap(AgentKind.init) ?? .claude }
-    static var notifies: Bool { defaults.object(forKey: "notifies") as? Bool ?? true }
-    static func modelKey(_ agent: AgentKind) -> String { "defaultModel.\(agent.rawValue)" }
-    static func modeKey(_ agent: AgentKind) -> String { "defaultMode.\(agent.rawValue)" }
-    static func model(_ agent: AgentKind) -> String { defaults.string(forKey: modelKey(agent)) ?? "" }
-    static func mode(_ agent: AgentKind) -> String {
-        let saved = defaults.string(forKey: modeKey(agent))
-        return agent.modes.first { $0.id == saved }?.id ?? agent.modes[0].id
-    }
-}

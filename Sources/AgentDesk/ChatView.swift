@@ -29,7 +29,7 @@ struct ChatView: View {
                 if session.record.closedAt == nil { Composer(session: session, store: store) } else { closedBar }
             }.padding(.horizontal, 16).padding(.bottom, 14).padding(.top, 6)
         }
-        .font(.system(size: 12.5, design: .monospaced))
+        .font(.chat(12.5))
         .background(Color(nsColor: .textBackgroundColor))
         .environment(\.openURL, OpenURLAction { session.open($0); return .handled })
         .revertConfirmation($reverting, session: session)
@@ -75,7 +75,7 @@ struct ChatView: View {
                             HStack(spacing: 6) {
                                 Image(systemName: agent.icon).foregroundStyle(agent.tint)
                                 Text(agent.name).fontWeight(.semibold).foregroundStyle(.secondary)
-                            }.font(.system(size: 11.5, design: .monospaced)).padding(.top, 4)
+                            }.font(.chat(11.5)).padding(.top, 4)
                         }
                         ItemView(item: item, session: session, canRevert: session.canRevert) { tree in
                             reverting = RevertRequest(title: "이 요청을 보내기 전 상태로 파일을 되돌릴까요?", paths: nil, tree: tree)
@@ -110,7 +110,7 @@ struct Spinner: View {
     var body: some View {
         TimelineView(.periodic(from: .now, by: 0.1)) { context in
             Text(String(Self.frames[Int(context.date.timeIntervalSinceReferenceDate * 10) % Self.frames.count]))
-                .font(.system(size: 12, design: .monospaced)).foregroundStyle(.secondary)
+                .font(.chat(12)).foregroundStyle(.secondary)
         }.frame(width: 12, height: 14).accessibilityLabel("작업 중")
     }
 }
@@ -230,7 +230,7 @@ struct ToolRow: View {
         return VStack(alignment: .leading, spacing: 6) {
             if cut { Button("전체 \(lines.count)줄 보기") { showAll = true }.buttonStyle(.link) }
             Text(AttributedString(linking: visible.joined(separator: "\n")))
-                .font(.system(size: 11.5, design: .monospaced)).lineSpacing(2).textSelection(.enabled)
+                .font(.chat(11.5)).lineSpacing(2).textSelection(.enabled)
         }
         .padding(.leading, 12).padding(.vertical, 2).frame(maxWidth: .infinity, alignment: .leading)
         .overlay(alignment: .leading) { Rectangle().fill(.quaternary).frame(width: 2) }
@@ -253,7 +253,7 @@ struct ToolRow: View {
                             }
                         }.frame(width: 16)
                         Text(isShell ? "실행 결과" : label).fontWeight(.medium)
-                        Text(isShell ? "" : title).font(.system(size: 12, design: .monospaced)).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
+                        Text(isShell ? "" : title).font(.chat(12)).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
                         Spacer(minLength: 0)
                         Image(systemName: "chevron.right").font(.caption2).foregroundStyle(.tertiary).rotationEffect(.degrees(expanded ? 90 : 0))
                     }.contentShape(Rectangle())
@@ -292,12 +292,12 @@ struct ApprovalCard: View {
         Label(request.plan != nil ? "이 계획대로 진행할까요?" : "\(request.toolName) 실행을 허용할까요?", systemImage: "hand.raised.fill")
             .fontWeight(.semibold)
         if request.toolName != "Bash", request.plan == nil, !request.title.isEmpty {
-            Text(request.title.replacingOccurrences(of: folder + "/", with: "")).font(.system(size: 12, design: .monospaced)).foregroundStyle(.secondary).textSelection(.enabled)
+            Text(request.title.replacingOccurrences(of: folder + "/", with: "")).font(.chat(12)).foregroundStyle(.secondary).textSelection(.enabled)
         }
         ScrollView {
             Group {
                 if let plan = request.plan { MarkdownView(text: plan) } else {
-                    Text(request.detail).font(.system(size: 12, design: .monospaced)).textSelection(.enabled)
+                    Text(request.detail).font(.chat(12)).textSelection(.enabled)
                 }
             }.frame(maxWidth: .infinity, alignment: .leading)
         }.frame(maxHeight: request.plan != nil ? 340 : 180).fixedSize(horizontal: false, vertical: true)
@@ -419,7 +419,7 @@ struct Composer: View {
                             Text(comment.text).lineLimit(1)
                             Spacer(minLength: 0)
                             IconButton("xmark", "코멘트 지우기") { session.comments.removeAll { $0.id == comment.id } }
-                        }.font(.system(size: 11.5, design: .monospaced))
+                        }.font(.chat(11.5))
                     }
                 }
             }
@@ -451,9 +451,9 @@ struct Composer: View {
                     Button(action: interrupt) { Label("중단", systemImage: "stop.fill") }
                         .buttonStyle(.borderless).keyboardShortcut(.escape, modifiers: []).help("중단 (Esc)")
                 }
-                IconButton("return", session.isRunning ? "추가 지시 보내기 (Return)" : "보내기 (Return)", action: session.submit)
+                IconButton("return", (session.isRunning ? "추가 지시 보내기" : "보내기") + (Preferences.sendsWithCommand ? " (⌘Return)" : " (Return)"), action: session.submit)
                     .disabled(session.isReverting || session.attachments.isEmpty && session.comments.isEmpty && session.draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-            }.font(.system(size: 11.5, design: .monospaced))
+            }.font(.chat(11.5))
         }
         .padding(11)
         .background(Color(nsColor: .controlBackgroundColor), in: RoundedRectangle(cornerRadius: 7))
@@ -545,13 +545,18 @@ struct ComposerTextView: NSViewRepresentable {
         view.isVerticallyResizable = true
         view.autoresizingMask = [.width]
         view.textContainer?.widthTracksTextView = true
+        view.onSend = { [weak view, weak coordinator = context.coordinator] in
+            guard let view, let coordinator else { return }
+            coordinator.parent.text = view.string
+            coordinator.parent.onSubmit()
+        }
         view.onAttach = { [weak coordinator = context.coordinator] in coordinator?.parent.onAttach($0) ?? false }
         scroll.documentView = view
         view.delegate = context.coordinator
         view.drawsBackground = false
         view.isRichText = false
         view.allowsUndo = true
-        view.font = .monospacedSystemFont(ofSize: 12.5, weight: .regular)
+        view.font = .monospacedSystemFont(ofSize: Preferences.chatFont, weight: .regular)
         view.textContainerInset = .zero
         view.textContainer?.lineFragmentPadding = 0
         view.isAutomaticQuoteSubstitutionEnabled = false
@@ -593,7 +598,7 @@ struct ComposerTextView: NSViewRepresentable {
             case #selector(NSResponder.insertNewline(_:)): break
             default: return false
             }
-            if NSApp.currentEvent?.modifierFlags.contains(.shift) == true {
+            if Preferences.sendsWithCommand || NSApp.currentEvent?.modifierFlags.contains(.shift) == true {
                 view.insertNewlineIgnoringFieldEditor(nil)
             } else {
                 parent.text = view.string
@@ -607,6 +612,17 @@ struct ComposerTextView: NSViewRepresentable {
 /// 글자가 아닌 것(파일, 화면 캡처)을 붙여넣거나 끌어오면 첨부로 넘긴다.
 final class AttachingTextView: NSTextView {
     var onAttach: ((NSPasteboard) -> Bool)?
+    var onSend: (() -> Void)?
+
+    /// ⌘Return은 설정과 관계없이 항상 보낸다.
+    override func performKeyEquivalent(with event: NSEvent) -> Bool {
+        guard [36, 76].contains(event.keyCode), event.modifierFlags.intersection([.command, .shift, .option, .control]) == .command,
+              window?.firstResponder === self else { return super.performKeyEquivalent(with: event) }
+        // 한글은 마지막 글자가 조합 중일 수 있으므로 먼저 확정한다.
+        if hasMarkedText() { unmarkText(); inputContext?.discardMarkedText() }
+        onSend?()
+        return true
+    }
 
     // 이미지뿐인 클립보드에서도 붙여넣기 메뉴가 켜지게 한다.
     override var readablePasteboardTypes: [NSPasteboard.PasteboardType] { super.readablePasteboardTypes + [.fileURL, .png, .tiff] }

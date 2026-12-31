@@ -13,9 +13,8 @@ final class TerminalModel: ObservableObject {
     init(folder: URL, command: String? = nil, onLink: @escaping (URL) -> Void) {
         self.folder = folder
         view = AgentTerminalView(frame: NSRect(x: 0, y: 0, width: 600, height: 400))
-        view.font = .monospacedSystemFont(ofSize: 12, weight: .regular)
-        view.nativeBackgroundColor = .textBackgroundColor
-        view.nativeForegroundColor = .textColor
+        view.font = .monospacedSystemFont(ofSize: Preferences.codeFont, weight: .regular)
+        applyColors()
         view.onLink = onLink
         view.onExit = { [weak self] in self?.succeeded = $0 == 0; self?.exited = true }
         var env = ShellEnvironment.environment
@@ -32,6 +31,11 @@ final class TerminalModel: ObservableObject {
         }
         view.startProcess(executable: shell, args: [], environment: env.map { "\($0.key)=\($0.value)" },
                           execName: "-" + (shell as NSString).lastPathComponent, currentDirectory: folder.path)
+    }
+
+    func applyColors() {
+        view.nativeBackgroundColor = .textBackgroundColor
+        view.nativeForegroundColor = .textColor
     }
 
     /// 셸이 아닌 명령(개발 서버, vim 등)이 앞에서 실행 중인지
@@ -91,6 +95,8 @@ struct TerminalPane: View {
 private struct TerminalContent: View {
     @ObservedObject var session: Session
     @ObservedObject var terminal: TerminalModel
+    @AppStorage(Preferences.Key.codeFont) private var codeFont = Preferences.defaultCodeFont
+    @Environment(\.colorScheme) private var colorScheme
     var body: some View {
         VStack(spacing: 0) {
             HStack {
@@ -106,6 +112,8 @@ private struct TerminalContent: View {
             }.padding(.horizontal, 10).padding(.vertical, 3)
             Divider()
             TerminalHost(model: terminal).padding(.leading, 6).background(Color(nsColor: .textBackgroundColor))
+                .onChange(of: codeFont) { terminal.view.font = .monospacedSystemFont(ofSize: Preferences.codeFont, weight: .regular) }
+                .onChange(of: colorScheme) { terminal.applyColors() }
         }
     }
 }

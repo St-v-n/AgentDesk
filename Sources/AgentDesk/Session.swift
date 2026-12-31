@@ -28,6 +28,8 @@ struct SessionRecord: Codable, Identifiable {
     /// 마지막 되돌리기를 취소하기 위한 상태
     var undo: Undo?
 
+    /// 에이전트별로 마지막에 전달한 공통 프롬프트
+    var sentInstructions: [String: String]?
     /// 에이전트별 사용량
     var usage: [String: Usage]?
     /// 이 세션을 위해 만든 worktree
@@ -99,7 +101,7 @@ final class Session: ObservableObject, Identifiable {
     }
     @Published var comments: [LineComment] = []
     @Published private(set) var terminal: TerminalModel?
-    @Published var scope = ChangeScope.session { didSet { refreshChanges() } }
+    @Published var scope = Preferences.scope { didSet { refreshChanges() } }
     @Published var changes: [FileChange] = []
     @Published var selectedChange: String? { didSet { if selectedChange != oldValue { loadPatch() } } }
     @Published var patch: (path: String, text: String)?
@@ -120,6 +122,8 @@ final class Session: ObservableObject, Identifiable {
     private var shell: LineProcess?
     private var skippedHandoff = false
     private var sentNotes: [String] = []
+    /// 요청이 실패하면 되돌릴, 이번 요청 전의 공통 프롬프트
+    private var previousInstructions: String?
     private var interrupted = false
     @Published var attachments: [Attachment] = []
     @Published var isReverting = false
@@ -297,10 +301,14 @@ final class Session: ObservableObject, Identifiable {
         let isCommand = text.hasPrefix("/")
         skippedHandoff = isCommand && !unseen.isEmpty
         var prompt = text
+        previousInstructions = record.sentInstructions?[record.agent.rawValue]
         if !isCommand {
             sentNotes = record.notes ?? []
             record.notes = nil
-            prompt = Handoff.prompt(text, unseen: unseen, notes: sentNotes)
+            let key = record.agent.rawValue, current = Preferences.instructions
+            previousInstructions = record.agentSessionID == nil ? nil : record.sentInstructions?[key]
+            prompt = Instructions.preamble(current, known: previousInstructions) + Handoff.prompt(text, unseen: unseen, notes: sentNotes)
+            record.sentInstructions = (record.sentInstructions ?? [:]).merging([key: current]) { $1 }
         }
         let item = ChatItem(kind: .user, text: text, attachments: attachments.isEmpty ? nil : attachments.map(\.url.path))
         let message = Self.message(id: item.id, prompt, attachments: item.attachments)
@@ -601,13 +609,16 @@ final class Session: ObservableObject, Identifiable {
             refreshChanges()
         case .approval(let request):
             approvals.append(request)
-            onNotify?(request.questions.isEmpty ? "승인이 필요합니다" : "답변이 필요합니다", record.title)
+            if Preferences.notifiesApproval { onNotify?(request.questions.isEmpty ? "승인이 필요합니다" : "답변이 필요합니다", record.title) }
         case .approvalCancelled(let id):
             approvals.removeAll { $0.id == id }
         case .notice(let text):
             append(ChatItem(kind: .notice, text: text))
         case .context(let tokens):
             updateUsage { $0.context = tokens }
+        case .compacted:
+            record.sentInstructions?[record.agent.rawValue] = nil
+            previousInstructions = nil
         case .usage(let window, let cost):
             updateUsage { $0.window = window ?? $0.window; $0.cost += cost }
         case .limits(let windows):
@@ -630,13 +641,14 @@ final class Session: ObservableObject, Identifiable {
             }
             // 실패했거나 맥락을 넘기지 못했다면 다음 요청 때 다시 넘긴다.
             if error == nil, !skippedHandoff { record.seen = record.items.count }
+            if error != nil { record.sentInstructions?[record.agent.rawValue] = previousInstructions }
             if error != nil { record.notes = sentNotes + (record.notes ?? []) }
             sentNotes = []
             record.updatedAt = Date()
             refreshChanges()
             save()
             if error != nil { returnPendingToDraft() } else if sendPending() { return }
-            if !interrupted {
+            if !interrupted, Preferences.notifies {
                 let answer = record.items.last { $0.kind == .assistant }?.text ?? ""
                 onNotify?(error == nil ? "작업을 마쳤습니다" : "작업에 실패했습니다", record.title + "\n" + (error ?? answer).prefix(140))
             }
@@ -704,6 +716,12 @@ final class Session: ObservableObject, Identifiable {
         browser = page
         tab = .browser
         return page
+    }
+
+    /// 사용자가 직접 연 새 탭. 시작 페이지가 있으면 연다.
+    func newUserPage() {
+        let page = newPage()
+        if let home = Preferences.homepage { page.load(home) }
     }
 
     /// 이미 열린 주소면 그 탭으로 가고, 아니면 빈 탭이나 새 탭에서 연다.
@@ -836,7 +854,7 @@ final class Store: ObservableObject {
 
     /// 고를 것 없이 바로 시작한다. 에이전트는 설정의 기본값(처음에는 Claude Code).
     func newChat() {
-        open(folder: selected?.folder ?? recentFolders.first.map { URL(fileURLWithPath: $0) } ?? FileManager.default.homeDirectoryForCurrentUser)
+        open(folder: Preferences.startFolder ?? selected?.folder ?? recentFolders.first.map { URL(fileURLWithPath: $0) } ?? FileManager.default.homeDirectoryForCurrentUser)
     }
 
     func open(folder: URL) {
@@ -856,7 +874,7 @@ final class Store: ObservableObject {
 
     private var worktreeBase: URL {
         ProcessInfo.processInfo.environment["AGENTDESK_HOME"] != nil ? storage.appendingPathComponent("worktrees")
-            : FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".agentdesk/worktrees")
+            : Preferences.worktreeFolder ?? FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".agentdesk/worktrees")
     }
 
     /// 같은 저장소의 다른 브랜치를 별도 폴더에 꺼내 새 세션을 연다.

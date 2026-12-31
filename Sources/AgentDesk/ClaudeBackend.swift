@@ -16,6 +16,7 @@ final class ClaudeBackend: AgentBackend {
     private var waiting: [String] = []
     private var overdue: [String] = []
     private var answeringModel = ""
+    private var options: [String] = []
 
     init(directory: URL, resumeID: String?) {
         self.directory = directory
@@ -27,6 +28,11 @@ final class ClaudeBackend: AgentBackend {
         waiting = []
         overdue = []
         interrupted = false
+        // 설정이 바뀌었으면 새 옵션으로 다시 시작해 이어 간다.
+        if process != nil, options != Self.options() {
+            stop()
+            busy = true
+        }
         if process == nil {
             guard launch(model: model, mode: mode) else { return }
         } else {
@@ -90,6 +96,16 @@ final class ClaudeBackend: AgentBackend {
         busy = false
     }
 
+    /// 설정에서 정한 실행 옵션
+    static func options() -> [String] {
+        var args: [String] = []
+        let effort = Preferences.effort(.claude)
+        if !effort.isEmpty { args += ["--effort", effort] }
+        if !Preferences.allowedTools.isEmpty { args.append("--allowedTools=" + Preferences.allowedTools.joined(separator: ",")) }
+        if !Preferences.deniedTools.isEmpty { args.append("--disallowedTools=" + Preferences.deniedTools.joined(separator: ",")) }
+        return args
+    }
+
     private func launch(model: String, mode: String) -> Bool {
         guard let path = ShellEnvironment.find("claude") else {
             busy = false
@@ -99,6 +115,8 @@ final class ClaudeBackend: AgentBackend {
         var args = ["-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose",
                     "--include-partial-messages", "--replay-user-messages", "--permission-prompt-tool", "stdio", "--permission-mode", mode]
         if !model.isEmpty { args += ["--model", model] }
+        options = Self.options()
+        args += options
         if let resumeID { args += ["--resume", resumeID] }
         generation += 1
         let current = generation
@@ -140,6 +158,7 @@ final class ClaudeBackend: AgentBackend {
             if json["subtype"] as? String == "compact_boundary" {
                 let after = (json["compact_metadata"] as? [String: Any])?["post_tokens"] as? Int
                 onEvent?(.context(after ?? 0))
+                onEvent?(.compacted)
                 onEvent?(.notice("대화를 압축했습니다"))
             }
             if json["subtype"] as? String == "status", let mode = json["permissionMode"] as? String {

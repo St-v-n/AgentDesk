@@ -38,7 +38,10 @@ enum AgentKind: String, Codable, CaseIterable, Identifiable {
         }
     }
     var isInstalled: Bool { ShellEnvironment.find(executable) != nil }
-    var models: [Choice] {
+    var models: [Choice] { builtInModels + Preferences.extraModels(self).map { Choice(id: $0, label: $0, hint: "") } }
+    /// 답변에 들이는 노력. 빈 값이면 CLI 설정을 따른다.
+    var efforts: [String] { self == .claude ? ["low", "medium", "high", "xhigh", "max"] : ["low", "medium", "high"] }
+    var builtInModels: [Choice] {
         switch self {
         case .claude: [
             Choice(id: "", label: "기본 모델", hint: "Claude Code 설정을 따름"),
@@ -178,6 +181,8 @@ enum AgentEvent {
     case turnEnd(error: String?)
     /// 지금 컨텍스트에 들어 있는 토큰
     case context(Int)
+    /// 대화가 요약돼 앞서 전달한 지침이 사라졌을 수 있다
+    case compacted
     case usage(window: Int?, cost: Double)
     case limits([UsageLimits.Window])
     /// 작업 중에 보낸 지시를 에이전트가 읽었다

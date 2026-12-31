@@ -41,6 +41,8 @@ struct CodeEditor: NSViewRepresentable {
     let text: String
     let line: Int?
     let isEditable: Bool
+    let fontSize: Double
+    let wraps: Bool
     let onChange: (String) -> Void
 
     func makeCoordinator() -> Coordinator { Coordinator(self) }
@@ -59,7 +61,6 @@ struct CodeEditor: NSViewRepresentable {
         view.isVerticallyResizable = true
         view.isHorizontallyResizable = true
         view.autoresizingMask = [.width]
-        view.font = Coordinator.font
         view.textColor = .textColor
         view.backgroundColor = .textBackgroundColor
         view.textContainerInset = NSSize(width: 0, height: 6)
@@ -74,7 +75,7 @@ struct CodeEditor: NSViewRepresentable {
         view.setAccessibilityLabel("코드 편집기")
         view.delegate = context.coordinator
 
-        let scroll = NSScrollView()
+        let scroll = EditorScrollView()
         scroll.hasVerticalScroller = true
         scroll.hasHorizontalScroller = true
         scroll.autohidesScrollers = true
@@ -93,6 +94,22 @@ struct CodeEditor: NSViewRepresentable {
         let newFile = coordinator.path != path
         coordinator.parent = self
         view.isEditable = isEditable
+        if coordinator.fontSize != fontSize {
+            coordinator.fontSize = fontSize
+            view.font = .monospacedSystemFont(ofSize: fontSize, weight: .regular)
+            scroll.verticalRulerView?.needsDisplay = true
+        }
+        if coordinator.wraps != wraps {
+            coordinator.wraps = wraps
+            view.isHorizontallyResizable = !wraps
+            view.textContainer?.widthTracksTextView = wraps
+            if !wraps { view.textContainer?.size = NSSize(width: CGFloat.greatestFiniteMagnitude, height: .greatestFiniteMagnitude) }
+            scroll.hasHorizontalScroller = !wraps
+            (scroll as? EditorScrollView)?.wraps = wraps
+            if !wraps { view.sizeToFit() }
+            Coordinator.scroll(scroll, to: NSPoint(x: -.greatestFiniteMagnitude, y: scroll.contentView.bounds.origin.y))
+            scroll.verticalRulerView?.needsDisplay = true
+        }
         if newFile || (view.string != text && !view.hasMarkedText()) {
             let selection = view.selectedRange(), origin = scroll.contentView.bounds.origin
             view.string = text
@@ -112,10 +129,11 @@ struct CodeEditor: NSViewRepresentable {
     }
 
     final class Coordinator: NSObject, NSTextViewDelegate {
-        static let font = NSFont.monospacedSystemFont(ofSize: 12, weight: .regular)
         var parent: CodeEditor
         var path = ""
         var line: Int?
+        var fontSize = 0.0
+        var wraps = false
         private var pending: DispatchWorkItem?
         init(_ parent: CodeEditor) { self.parent = parent }
 
@@ -195,6 +213,17 @@ struct CodeEditor: NSViewRepresentable {
             guard let match = text.firstMatch(of: /(?:^|\n)(\t| {2,8})\S/) else { return "    " }
             return String(match.1)
         }
+    }
+}
+
+/// 줄바꿈을 켜면 글 폭을 줄 번호를 뺀 보이는 폭에 맞춘다.
+final class EditorScrollView: NSScrollView {
+    var wraps = false { didSet { tile() } }
+    override func tile() {
+        super.tile()
+        guard wraps, let view = documentView else { return }
+        let width = contentView.bounds.width - contentView.contentInsets.left - contentView.contentInsets.right
+        if width > 0, abs(view.frame.width - width) > 0.5 { view.setFrameSize(NSSize(width: width, height: view.frame.height)) }
     }
 }
 

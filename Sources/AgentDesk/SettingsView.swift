@@ -1,11 +1,37 @@
 import SwiftUI
 
 struct SettingsView: View {
+    enum Tab: String, CaseIterable {
+        case accounts = "계정", general = "일반", instructions = "공통 프롬프트", agents = "에이전트", appearance = "화면", tools = "웹·작업 폴더"
+        var icon: String {
+            switch self {
+            case .accounts: "person.crop.circle"
+            case .general: "gearshape"
+            case .instructions: "text.quote"
+            case .agents: "sparkle"
+            case .appearance: "textformat.size"
+            case .tools: "globe"
+            }
+        }
+    }
+    @State var tab = Tab.accounts
+
     var body: some View {
-        TabView {
-            AccountsSettings().tabItem { Label("계정", systemImage: "person.crop.circle") }
-            GeneralSettings().tabItem { Label("일반", systemImage: "gearshape") }
-        }.frame(width: 560, height: 430)
+        HStack(spacing: 0) {
+            List(Tab.allCases, id: \.self, selection: Binding(get: { tab }, set: { if let next = $0 { tab = next } })) { Label($0.rawValue, systemImage: $0.icon) }
+                .listStyle(.sidebar).frame(width: 170)
+            Divider()
+            Group {
+                switch tab {
+                case .accounts: AccountsSettings()
+                case .general: GeneralSettings()
+                case .instructions: InstructionSettings()
+                case .agents: AgentSettings()
+                case .appearance: AppearanceSettings()
+                case .tools: ToolSettings()
+                }
+            }.frame(maxWidth: .infinity, maxHeight: .infinity)
+        }.frame(width: 760, height: 520).navigationTitle("설정")
     }
 }
 
@@ -121,16 +147,107 @@ private struct AccountJobSheet: View {
     }
 }
 
+/// 폴더를 고르거나 기본값으로 되돌리는 줄
+private struct FolderRow: View {
+    let title: String, fallback: String
+    @Binding var path: String
+    var body: some View {
+        LabeledContent(title) {
+            HStack {
+                Text(path.isEmpty ? fallback : (path as NSString).abbreviatingWithTildeInPath).foregroundStyle(.secondary).lineLimit(1).truncationMode(.head)
+                if !path.isEmpty { Button("기본값") { path = "" } }
+                Button("선택…") {
+                    let panel = NSOpenPanel()
+                    panel.canChooseDirectories = true
+                    panel.canChooseFiles = false
+                    panel.canCreateDirectories = true
+                    if panel.runModal() == .OK, let url = panel.url { path = url.path }
+                }
+            }
+        }
+    }
+}
+
 private struct GeneralSettings: View {
-    @AppStorage("defaultAgent") private var agent = AgentKind.claude.rawValue
-    @AppStorage("notifies") private var notifies = true
+    @AppStorage(Preferences.Key.agent) private var agent = AgentKind.claude.rawValue
+    @AppStorage(Preferences.Key.folder) private var folder = ""
+    @AppStorage(Preferences.Key.scope) private var scope = ChangeScope.session.rawValue
+    @AppStorage(Preferences.Key.sendKey) private var sendKey = ""
+    @AppStorage(Preferences.Key.notifies) private var notifies = true
+    @AppStorage(Preferences.Key.notifiesApproval) private var notifiesApproval = true
+    @AppStorage(Preferences.Key.sound) private var sound = true
+    @State private var resetting = false
     var body: some View {
         Form {
             Section("새 세션") {
                 Picker("기본 에이전트", selection: $agent) { ForEach(AgentKind.allCases) { Text($0.name).tag($0.rawValue) } }
+                FolderRow(title: "시작 폴더", fallback: "보고 있던 세션의 폴더", path: $folder)
+                Picker("변경 탭 비교 범위", selection: $scope) { ForEach(ChangeScope.allCases, id: \.self) { Text($0.rawValue).tag($0.rawValue) } }
             }
+            Section("입력") {
+                Picker("보내기 키", selection: $sendKey) {
+                    Text("Return (줄바꿈은 Shift+Return)").tag("")
+                    Text("⌘Return (줄바꿈은 Return)").tag("command")
+                }
+            }
+            Section("보고 있지 않은 세션의 알림") {
+                Toggle("작업이 끝났을 때", isOn: $notifies)
+                Toggle("승인이나 답변이 필요할 때", isOn: $notifiesApproval)
+                Toggle("소리", isOn: $sound).disabled(!notifies && !notifiesApproval)
+            }
+            Section {
+                Button("설정 초기화…") { resetting = true }
+                    .confirmationDialog("설정을 처음 상태로 되돌릴까요?", isPresented: $resetting) {
+                        Button("초기화", role: .destructive) {
+                            Preferences.Key.resettable.forEach(Preferences.defaults.removeObject)
+                            Preferences.applyTheme()
+                        }
+                    } message: { Text("공통 프롬프트, 로그인, 대화 기록은 그대로 남습니다.") }
+            }
+        }.formStyle(.grouped)
+    }
+}
+
+private struct InstructionSettings: View {
+    @AppStorage(Preferences.Key.instructions) private var saved = ""
+    @AppStorage(Preferences.Key.usesInstructions) private var enabled = true
+    /// 저장하지 않고 다른 탭에 다녀와도 쓰던 글이 남는다.
+    @MainActor private static var unsaved: String?
+    @State private var text = ""
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Toggle("모든 세션에 공통 프롬프트 적용", isOn: $enabled)
+            TextEditor(text: $text).font(.system(size: 12.5, design: .monospaced)).scrollContentBackground(.hidden).padding(6)
+                .background(Color(nsColor: .textBackgroundColor), in: RoundedRectangle(cornerRadius: 6))
+                .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(.quaternary))
+                .overlay(alignment: .topLeading) {
+                    if text.isEmpty { Text("예: 항상 한국어로 답한다.\n테스트를 실행한 뒤 결과를 알려 준다.").foregroundStyle(.tertiary).padding(12).allowsHitTesting(false) }
+                }
+                .disabled(!enabled).opacity(enabled ? 1 : 0.5)
+            HStack {
+                Text(text == saved ? "\(saved.count)자" : "저장하지 않은 변경이 있습니다").foregroundStyle(text == saved ? .secondary : Color.orange)
+                Spacer()
+                Button("되돌리기") { text = saved }.disabled(text == saved)
+                Button("저장") { saved = text }.buttonStyle(.borderedProminent).disabled(text == saved)
+            }
+            Text("Claude Code와 Codex의 모든 세션에 적용됩니다. 진행 중인 세션에는 저장한 뒤 다음 요청부터 반영됩니다. / 로 시작하는 명령에는 붙지 않습니다. 프로젝트별 지침은 지금처럼 각 폴더의 CLAUDE.md나 AGENTS.md를 쓰면 됩니다.")
+                .font(.caption).foregroundStyle(.secondary)
+        }.padding(20).onAppear { text = Self.unsaved ?? saved }.onDisappear { Self.unsaved = text == saved ? nil : text }
+    }
+}
+
+private struct AgentSettings: View {
+    @AppStorage(Preferences.Key.allowed) private var allowed = ""
+    @AppStorage(Preferences.Key.denied) private var denied = ""
+    var body: some View {
+        Form {
             ForEach(AgentKind.allCases) { AgentDefaults(agent: $0) }
-            Section { Toggle("보고 있지 않은 세션이 끝나거나 승인을 기다리면 알림", isOn: $notifies) }
+            Section("Claude Code 도구 권한") {
+                TextField("묻지 않고 허용", text: $allowed, prompt: Text("Bash(git status)\nBash(npm test *)"), axis: .vertical).lineLimit(2...6)
+                TextField("항상 금지", text: $denied, prompt: Text("Bash(rm *)"), axis: .vertical).lineLimit(2...6)
+                Text("한 줄에 하나씩 적습니다. 허용한 도구는 승인 없이 바로 실행됩니다. ‘Bash’만 적으면 모든 명령을 허용하니 주의하세요.").font(.caption).foregroundStyle(.secondary)
+            }
+            Text("모델과 권한의 기본값은 새 세션부터, 추론 강도와 도구 권한은 진행 중인 세션에도 다음 요청부터 적용됩니다.").font(.caption).foregroundStyle(.secondary)
         }.formStyle(.grouped)
     }
 }
@@ -139,16 +256,64 @@ private struct AgentDefaults: View {
     let agent: AgentKind
     @AppStorage private var model: String
     @AppStorage private var mode: String
+    @AppStorage private var effort: String
+    @AppStorage private var extra: String
     init(agent: AgentKind) {
         self.agent = agent
-        _model = AppStorage(wrappedValue: "", Preferences.modelKey(agent))
-        _mode = AppStorage(wrappedValue: agent.modes[0].id, Preferences.modeKey(agent))
+        _model = AppStorage(wrappedValue: "", Preferences.Key.model(agent))
+        _mode = AppStorage(wrappedValue: agent.modes[0].id, Preferences.Key.mode(agent))
+        _effort = AppStorage(wrappedValue: "", Preferences.Key.effort(agent))
+        _extra = AppStorage(wrappedValue: "", Preferences.Key.models(agent))
     }
     var body: some View {
         Section(agent.name) {
-            if agent.models.count > 1 { Picker("기본 모델", selection: $model) { ForEach(agent.models) { Text($0.label).tag($0.id) } } }
+            Picker("기본 모델", selection: $model) {
+                ForEach(agent.models) { Text($0.label).tag($0.id) }
+                if !agent.models.contains(where: { $0.id == model }) { Text(model).tag(model) }
+            }
             Picker("기본 권한", selection: $mode) { ForEach(agent.modes) { Text("\($0.label) — \($0.hint)").tag($0.id) } }
+            Picker("추론 강도", selection: $effort) {
+                Text("\(agent.name) 설정을 따름").tag("")
+                ForEach(agent.efforts, id: \.self) { Text($0).tag($0) }
+            }
+            TextField("모델 추가", text: $extra, prompt: Text("모델 이름을 한 줄에 하나씩"), axis: .vertical).lineLimit(1...4)
         }
+    }
+}
+
+private struct AppearanceSettings: View {
+    @AppStorage(Preferences.Key.theme) private var theme = ""
+    @AppStorage(Preferences.Key.chatFont) private var chatFont = Preferences.defaultChatFont
+    @AppStorage(Preferences.Key.codeFont) private var codeFont = Preferences.defaultCodeFont
+    @AppStorage(Preferences.Key.wraps) private var wraps = false
+    var body: some View {
+        Form {
+            Picker("테마", selection: $theme) {
+                Text("시스템 설정을 따름").tag("")
+                Text("밝게").tag("light")
+                Text("어둡게").tag("dark")
+            }.onChange(of: theme) { Preferences.applyTheme() }
+            Stepper("대화 글자 크기  \(chatFont.formatted())", value: $chatFont, in: 9...24, step: 0.5)
+            Stepper("코드·터미널 글자 크기  \(codeFont.formatted())", value: $codeFont, in: 9...24, step: 0.5)
+            Toggle("코드 편집기에서 긴 줄 줄바꿈", isOn: $wraps)
+        }.formStyle(.grouped)
+    }
+}
+
+private struct ToolSettings: View {
+    @AppStorage(Preferences.Key.homepage) private var homepage = ""
+    @AppStorage(Preferences.Key.search) private var search = Preferences.Search.google.rawValue
+    @AppStorage(Preferences.Key.worktrees) private var worktrees = ""
+    var body: some View {
+        Form {
+            Section("웹") {
+                TextField("새 탭 시작 페이지", text: $homepage, prompt: Text("비워 두면 빈 탭 (예: localhost:3000)"))
+                Picker("검색 엔진", selection: $search) { ForEach(Preferences.Search.allCases, id: \.self) { Text($0.rawValue).tag($0.rawValue) } }
+            }
+            Section("작업 폴더") {
+                FolderRow(title: "worktree를 만들 위치", fallback: "~/.agentdesk/worktrees", path: $worktrees)
+            }
+        }.formStyle(.grouped)
     }
 }
 

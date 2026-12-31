@@ -76,9 +76,7 @@ final class BrowserModel: NSObject, ObservableObject, WKNavigationDelegate, WKUI
         let isLocal = text.firstMatch(of: /^(localhost|127\.0\.0\.1|0\.0\.0\.0|\[::1\])(:|\/|$)/) != nil
         if isLocal { return URL(string: "http://" + text) }
         if !text.contains(" "), text.contains(".") { return URL(string: "https://" + text) }
-        var search = URLComponents(string: "https://www.google.com/search")!
-        search.queryItems = [URLQueryItem(name: "q", value: text)]
-        return search.url
+        return Preferences.search.url(text)
     }
 
     /// 닫은 탭에서 소리나 스크립트가 계속 돌지 않게 한다.
@@ -180,7 +178,7 @@ struct BrowserPane: View {
                 } label: { Image(systemName: "link") }
                     .menuStyle(.borderlessButton).fixedSize().help("대화에 나온 링크")
                 IconButton("safari", "기본 브라우저로 열기") { model.openExternally() }.disabled(!model.hasPage)
-                IconButton("plus", "새 탭 (⌘T)") { session.newPage() }
+                IconButton("plus", "새 탭 (⌘T)") { session.newUserPage() }
             }.padding(8)
             Divider()
             if let error = model.error {

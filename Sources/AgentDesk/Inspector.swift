@@ -67,6 +67,7 @@ extension View {
 
 struct ChangesPane: View {
     @ObservedObject var session: Session
+    @AppStorage(Preferences.Key.codeFont) private var codeFont = Preferences.defaultCodeFont
     @State private var reverting: RevertRequest?
     @State private var showsGit = false
     @State private var commenting: LineComment?
@@ -148,7 +149,7 @@ struct ChangesPane: View {
                                     session.tab = .files
                                 }
                             }
-                            CodeWebView(key: patch.path, html: CodeHTML.diff(patch.text, path: patch.path, comments: session.comments)) { startComment($0, patch) }
+                            CodeWebView(key: patch.path + " \(codeFont)", html: CodeHTML.diff(patch.text, path: patch.path, comments: session.comments)) { startComment($0, patch) }
                             if commenting != nil { Divider(); commentBar }
                         } else { Color.clear }
                     }.frame(minWidth: 240, maxWidth: .infinity, maxHeight: .infinity)
@@ -293,6 +294,8 @@ struct FileViewer: View {
     @ObservedObject var editor: EditorStore
     let file: OpenFile
     let version: Int
+    @AppStorage(Preferences.Key.codeFont) private var codeFont = Preferences.defaultCodeFont
+    @AppStorage(Preferences.Key.wraps) private var wraps = false
     @State private var loaded: (path: String, content: Content)?
 
     private enum Content { case text(String), image(NSImage), message(String) }
@@ -335,7 +338,7 @@ struct FileViewer: View {
         case .text(let disk):
             if let buffer, buffer.original != disk { conflictBar(deleted: false) }
             if let error = editor.error { warning(error) { Button("닫기") { editor.error = nil } } }
-            CodeEditor(path: file.path, text: buffer?.text ?? disk, line: file.line, isEditable: session.record.closedAt == nil) {
+            CodeEditor(path: file.path, text: buffer?.text ?? disk, line: file.line, isEditable: session.record.closedAt == nil, fontSize: codeFont, wraps: wraps) {
                 editor.edit(file.path, text: $0, disk: disk)
             }
         case .image(let image):

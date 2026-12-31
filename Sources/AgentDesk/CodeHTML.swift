@@ -139,7 +139,7 @@ enum CodeHTML {
         --t1:#77808a;--t2:#0b6e4f;--t3:#a8480b;--t4:#8a35b5;--mark:#fff4c2}
         @media(prefers-color-scheme:dark){:root{--bg:#1e1e1e;--fg:#d9dce1;--n:#646a73;--add:#17351f;--del:#411f22;--hunk:#282b31;
         --t1:#838b95;--t2:#8fd3a5;--t3:#eeb07a;--t4:#cf9cf0;--mark:#4b431c}}
-        body{margin:0;background:var(--bg);color:var(--fg);font:12px/1.6 ui-monospace,Menlo,monospace}
+        body{margin:0;background:var(--bg);color:var(--fg);font:\(Preferences.codeFont)px/1.6 ui-monospace,Menlo,monospace}
         table{border-spacing:0;min-width:100%;padding:6px 0}td{padding:0;vertical-align:top}
         .n{width:1%;min-width:30px;padding:0 10px 0 8px;text-align:right;color:var(--n);user-select:none;-webkit-user-select:none}
         .n::before,.n a::before{content:attr(data-n)}.n a{color:inherit;text-decoration:none;display:block;cursor:pointer}

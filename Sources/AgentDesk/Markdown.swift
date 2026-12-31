@@ -126,7 +126,7 @@ enum InlineMarkdown {
         var text = (try? AttributedString(markdown: source, options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace)))
             ?? AttributedString(source)
         for run in text.runs where run.inlinePresentationIntent?.contains(.code) == true {
-            text[run.range].font = .system(size: 12, design: .monospaced)
+            text[run.range].font = .chat(12)
             text[run.range].backgroundColor = Color.primary.opacity(0.08)
             let content = String(text[run.range].characters)
             if run.link == nil, LinkFinder.looksLikePath(content),
@@ -160,7 +160,7 @@ struct MarkdownView: View, Equatable {
         case .paragraph(let text):
             inline(text)
         case .heading(let level, let text):
-            inline(text).font(.system(size: level == 1 ? 16 : level == 2 ? 14.5 : 13, weight: .bold, design: .monospaced)).padding(.top, 5)
+            inline(text).font(.chat(level == 1 ? 16 : level == 2 ? 14.5 : 13, weight: .bold)).padding(.top, 5)
         case .item(let indent, let marker, let text):
             HStack(alignment: .firstTextBaseline, spacing: 7) {
                 Text(marker).foregroundStyle(.secondary).monospacedDigit()
@@ -213,7 +213,7 @@ struct CodeBlock: View {
             }.padding(.horizontal, 12).padding(.vertical, 6)
             Divider().opacity(0.5)
             ScrollView(.horizontal, showsIndicators: false) {
-                Text(text).font(.system(size: 12, design: .monospaced)).lineSpacing(3).textSelection(.enabled).padding(12)
+                Text(text).font(.chat(12)).lineSpacing(3).textSelection(.enabled).padding(12)
             }
         }
         .background(Color.primary.opacity(0.045), in: RoundedRectangle(cornerRadius: 8))

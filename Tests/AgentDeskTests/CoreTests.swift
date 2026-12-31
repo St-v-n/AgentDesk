@@ -413,6 +413,69 @@ final class CoreTests: XCTestCase {
         XCTAssertNil(session.terminal)
     }
 
+    /// 설정을 바꾸는 테스트가 실제 설정에 남지 않게 한다.
+    private func withPreferences(_ values: [String: Any]) -> () -> Void {
+        let name = "agentdesk-test-\(UUID().uuidString)", old = Preferences.defaults
+        Preferences.defaults = UserDefaults(suiteName: name)!
+        values.forEach { Preferences.defaults.set($1, forKey: $0) }
+        return { Preferences.defaults.removePersistentDomain(forName: name); Preferences.defaults = old }
+    }
+
+    func testPreferencesDefaultsAndOptions() {
+        let restore = withPreferences([:]); defer { restore() }
+        XCTAssertEqual(Preferences.agent, .claude)
+        XCTAssertEqual(Preferences.mode(.claude), "manual")
+        XCTAssertEqual(Preferences.instructions, "")
+        XCTAssertEqual(ClaudeBackend.options(), [])
+        XCTAssertTrue(Preferences.notifies && Preferences.notifiesApproval && !Preferences.sendsWithCommand)
+        let d = Preferences.defaults
+        d.set("  한국어로 답한다\n", forKey: Preferences.Key.instructions)
+        XCTAssertEqual(Preferences.instructions, "한국어로 답한다")
+        d.set(false, forKey: Preferences.Key.usesInstructions)
+        XCTAssertEqual(Preferences.instructions, "")
+        d.set("bogus", forKey: Preferences.Key.mode(.claude))
+        XCTAssertEqual(Preferences.mode(.claude), "manual")
+        d.set("max", forKey: Preferences.Key.effort(.claude))
+        d.set("Bash(git status)\n\n Read ", forKey: Preferences.Key.allowed)
+        XCTAssertEqual(ClaudeBackend.options(), ["--effort", "max", "--allowedTools=Bash(git status),Read"])
+        d.set("high", forKey: Preferences.Key.effort(.codex))
+        XCTAssertTrue(CodexBackend.arguments(model: "", mode: "read-only", directory: "/p", threadID: nil).contains("model_reasoning_effort=\"high\""))
+        d.set("fable", forKey: Preferences.Key.models(.claude))
+        XCTAssertEqual(AgentKind.claude.models.last?.id, "fable")
+        d.set("/no/such/folder", forKey: Preferences.Key.folder)
+        XCTAssertNil(Preferences.startFolder)
+        d.set("네이버", forKey: Preferences.Key.search)
+        XCTAssertEqual(BrowserModel.url(from: "a b")?.absoluteString, "https://search.naver.com/search.naver?query=a%20b")
+        d.set(500.0, forKey: Preferences.Key.codeFont)
+        XCTAssertEqual(Preferences.codeFont, 28)
+    }
+
+    @MainActor func testCommonInstructionsAreSentOnceAndAgainWhenChanged() async throws {
+        let restore = withPreferences([Preferences.Key.instructions: "규칙1"]); defer { restore() }
+        let session = Session(record: SessionRecord(agent: .codex, folder: project.path, mode: "read-only"), storage: temp.appendingPathComponent("store"), save: {})
+        let fake = FakeBackend()
+        session.backends[.codex] = fake
+        func ask(_ text: String, error: String? = nil) async throws -> String {
+            let count = fake.sent.count
+            session.draft = text; session.submit()
+            for _ in 0..<100 where fake.sent.count == count { try await Task.sleep(for: .milliseconds(50)) }
+            session.handle(.sessionID("t1")); session.handle(.turnEnd(error: error))
+            return fake.sent.last!.text
+        }
+        var sent = try await ask("하나"); XCTAssertTrue(sent.contains("규칙1") && sent.hasSuffix("하나"))
+        XCTAssertEqual(session.record.items.first?.text, "하나", "대화에는 내가 쓴 말만 보인다")
+        sent = try await ask("둘"); XCTAssertEqual(sent, "둘")
+        Preferences.defaults.set("규칙2", forKey: Preferences.Key.instructions)
+        sent = try await ask("/x"); XCTAssertEqual(sent, "/x")
+        sent = try await ask("셋", error: "실패"); XCTAssertTrue(sent.contains("규칙2") && sent.contains("대체"))
+        sent = try await ask("넷"); XCTAssertTrue(sent.contains("규칙2"), "실패한 요청은 다시 전달한다")
+        session.handle(.compacted)
+        sent = try await ask("다섯"); XCTAssertTrue(sent.contains("규칙2"))
+        Preferences.defaults.set(false, forKey: Preferences.Key.usesInstructions)
+        sent = try await ask("여섯"); XCTAssertTrue(sent.contains("더 이상 적용하지 않습니다"))
+        sent = try await ask("일곱"); XCTAssertEqual(sent, "일곱")
+    }
+
     func testAccountStatusParsing() {
         func parse(_ account: Account, _ text: String, _ code: Int32 = 0) -> Account.Status { Account.parse(account, text, code: code) }
         XCTAssertEqual(parse(.claude, #"{"loggedIn":true,"email":"a@example.invalid","subscriptionType":"pro"}"#), .loggedIn(user: "a@example.invalid", detail: "Pro 구독"))

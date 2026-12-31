@@ -21,6 +21,8 @@ final class CodexBackend: AgentBackend {
     static func arguments(model: String, mode: String, directory: String, threadID: String?, images: [URL] = []) -> [String] {
         var args = ["exec", "--json", "--skip-git-repo-check", "--sandbox", mode, "--cd", directory]
         if !model.isEmpty { args += ["--model", model] }
+        let effort = Preferences.effort(.codex)
+        if !effort.isEmpty { args += ["-c", "model_reasoning_effort=\"\(effort)\""] }
         if let threadID { args += ["resume", threadID] }
         return args + images.map { "--image=\($0.path)" } + ["-"]
     }

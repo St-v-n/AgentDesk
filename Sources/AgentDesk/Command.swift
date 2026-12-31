@@ -57,7 +57,7 @@ enum Command: Equatable {
             ? URL(fileURLWithPath: target) : nil
     }
 
-    static let helpText = """
+    static var helpText: String { """
     claude · codex — 에이전트 전환 (대화는 이어집니다)
     codex "할 일" — 전환하면서 바로 요청
     /model 이름 — 모델 변경
@@ -65,9 +65,9 @@ enum Command: Equatable {
     !명령 — 셸 명령 직접 실행 (예: !git status)
     /new — 새 세션
     작업 중에도 추가로 지시할 수 있습니다 · 파일과 이미지는 붙여넣거나 끌어다 놓으세요
-    ↑ ↓ 이전 입력 · Tab 명령 완성 · Esc 중단 · Shift+Return 줄바꿈
+    ↑ ↓ 이전 입력 · Tab 명령 완성 · Esc 중단 · \(Preferences.sendsWithCommand ? "⌘Return 보내기" : "Shift+Return 줄바꿈")
     그 밖의 /명령은 에이전트에게 그대로 전달됩니다.
-    """
+    """ }
 }
 
 /// 다른 에이전트가 한 일과 셸 실행 결과를, 아직 보지 못한 에이전트에게 글로 넘겨준다.
